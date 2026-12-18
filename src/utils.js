@@ -109,3 +109,30 @@ export const district_city_assoc = {
   5: 4,
   6: 6
 };
+
+/**
+ * The API dates are local South Tyrol times without a timezone (e.g. 2026-12-18T11:00:00).
+ * The content of v1/Weather depends on the bulletin that is live (07:30: today only,
+ * 11:00: today + tomorrow, weekends: the previous day's bulletin), so entries are
+ * always picked by date and never by position.
+ */
+export function today_in_south_tyrol() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Rome',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+}
+
+export function day_of(entry) {
+  return entry && entry.date ? String(entry.date).slice(0, 10) : '';
+}
+
+export function entry_for_day(entries, day) {
+  return (entries || []).find((e) => day_of(e) === day);
+}
+
+export function entries_after_day(entries, day, count) {
+  return (entries || []).filter((e) => day_of(e) > day).slice(0, count);
+}

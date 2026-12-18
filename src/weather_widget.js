@@ -24,7 +24,14 @@ import style__towns from './styles/towns.css';
 import style__typography from './styles/typography.css';
 import { new_suedtirol_map } from './svg/new_map';
 import { p } from './translations';
-import { debounce, placeholder_places, render__placehoder } from './utils';
+import {
+  day_of,
+  entries_after_day,
+  entry_for_day,
+  placeholder_places,
+  render__placehoder,
+  today_in_south_tyrol
+} from './utils';
 
 class Meteo extends LitElement {
   constructor() {
@@ -59,9 +66,13 @@ class Meteo extends LitElement {
     await this.requestUpdate();
 
     const main_slider_element = this.shadowRoot.getElementById('main_slider');
+    if (!main_slider_element) {
+      // no data (API error), the carousel is still a placeholder
+      return;
+    }
     this.slider = new Glide(main_slider_element, {
       type: 'carousel',
-      animationDuration: 300
+      animationDuration: 250
     });
 
     let main_map_target = this.shadowRoot.getElementById('main_map');
@@ -84,60 +95,46 @@ class Meteo extends LitElement {
       map_dolomiten
     ];
 
-    //rthoeni fix, event.path is deprecated and not working in Chrome, so we have to use composedPath()
-    //composedPath() does not work if it gets called withhin the delayed function so we have to save it first to a constant
-    let debounced_manage_map_events = function(event) {
-      const storedPath = [...event.composedPath()];
-     
-        debounce(function (event) {
-        switch (event.type) {
-          case 'mouseleave':
+    // Map interaction: hover (debounced) and click (immediate) select a district,
+    // leaving the whole map returns to the overview slide (index 0).
+    // event.currentTarget is read synchronously, it is null once dispatch is over.
+    let hover_timeout = null;
+    let pending_slide = null;
 
-            //console.log(storedPath[0].id);
-            //deprecated
-            // if (event.path && event.path[0].id === 'main_map') {
-            //   this.slider.go('=0');
-            // }
-            if (event.explicitOriginalTarget && event.explicitOriginalTarget.firstElementChild.id === 'main_map') {
-              this.slider.go('=0');
-            }
-            else if (storedPath && storedPath[0].id === 'main_map') {
-              this.slider.go('=0');
-            }
-            break;
-          case 'mouseenter':
-            let target = {};
+    const go_to_slide = (index) => {
+      if (Number.isNaN(index)) return;
+      // Glide ignores go() while a transition is running, remember it and apply it in run.after
+      if (this.slider.disabled) {
+        pending_slide = index;
+        return;
+      }
+      pending_slide = null;
+      if (this.slider.index !== index) {
+        this.slider.go(`=${index}`);
+      }
+    };
 
-            //deprecated
-            // if (event.path) {
-            //   target = event.path[0];
-            // }
-            //working in firefox
-            if (event.explicitOriginalTarget) {
-              target = event.explicitOriginalTarget;
-            }            
-            else if (storedPath) {
-              target = storedPath[0];
-            }
+    const schedule_slide = (index, delay) => {
+      clearTimeout(hover_timeout);
+      hover_timeout = setTimeout(() => go_to_slide(index), delay);
+    };
 
-            // console.log(event.path);
-            console.log("data-district_id", target.getAttribute('data-district_id'));
-   
-            let district = parseInt(target.getAttribute('data-district_id'));
-            target.classList.remove('weather-map-default');
-            target.classList.add('weather-map-active');
-            this.slider.go(`=${district}`);
-            break;
-          default:
-            break;
-        }
-      }, 300, false).bind(this)(event)
-    }.bind(this);
+    const on_district_enter = (event) => {
+      schedule_slide(parseInt(event.currentTarget.getAttribute('data-district_id'), 10), 100);
+    };
 
+    const on_district_click = (event) => {
+      clearTimeout(hover_timeout);
+      go_to_slide(parseInt(event.currentTarget.getAttribute('data-district_id'), 10));
+    };
 
-    this.slider.on(['run.after'], (e) => {
+    const on_map_leave = () => {
+      schedule_slide(0, 300);
+    };
+
+    this.slider.on(['run.after'], () => {
       const index = this.slider.index;
-      array_districts_getted_elements.map((o) => {
+      array_districts_getted_elements.forEach((o) => {
         o.classList.remove('weather-map-active');
         o.classList.add('weather-map-default');
       });
@@ -147,13 +144,19 @@ class Meteo extends LitElement {
         target.classList.add('weather-map-active');
       }
       this.selected_district_id = index;
+      if (pending_slide !== null && pending_slide !== index) {
+        // wait until Glide re-enables itself after this callback
+        setTimeout(() => go_to_slide(pending_slide), 0);
+      } else {
+        pending_slide = null;
+      }
     });
 
-    main_map_target.onmouseleave = debounced_manage_map_events;
+    main_map_target.addEventListener('mouseleave', on_map_leave);
 
-    array_districts_getted_elements.map((o) => {
-      o.onmouseenter = debounced_manage_map_events;
-      o.onmouseleave = debounced_manage_map_events;
+    array_districts_getted_elements.forEach((o) => {
+      o.addEventListener('mouseenter', on_district_enter);
+      o.addEventListener('click', on_district_click);
     });
     this.slider.mount();
     if (this.selected_district_id) {
@@ -162,22 +165,52 @@ class Meteo extends LitElement {
   }
 
   render() {
-    const { Stationdata, Forecast } = this.weather_data;
+    const { Stationdata, Forecast, Conditions } = this.weather_data;
 
-    /** The first six records are about today */
-    let localities_today = Stationdata ? Stationdata.slice(0, 6) : [];
+    const today = today_in_south_tyrol();
+
+    /** Map and cards: the town values of today from v1/Weather (Stationdata) */
+    const stations = Stationdata || [];
+    let localities_today = stations.filter((s) => day_of(s) === today);
+    if (!localities_today.length) {
+      // no entry for today in the live bulletin, fall back to the first six towns
+      localities_today = stations.slice(0, 6);
+    }
     let current_forecast = this.districts_details
       ? this.districts_details.filter((o) => o.Id === this.selected_district_id)
       : [];
     const placeholder_mod = !localities_today.length;
 
-    if (this.districts_details) {
-      const { MaxTemp } = this.districts_details[6].BezirksForecast[0];
+    /**
+     * Overview forecast (no district selected): the days after today from v1/Weather.
+     * Before the 11:00 bulletin tomorrow is in Forecast, after it tomorrow is only in Conditions
+     * (and Forecast starts the day after tomorrow). Conditions has no weather icon.
+     */
+    let overview_forecast = entries_after_day(Forecast, today, this.forecast_days);
+    const tomorrow = moment(today).add(1, 'day').format('YYYY-MM-DD');
+    const tomorrow_condition = entry_for_day(Conditions, tomorrow);
+    if (!entry_for_day(overview_forecast, tomorrow) && tomorrow_condition) {
+      overview_forecast = [
+        {
+          date: tomorrow_condition.date,
+          TempMaxmax: tomorrow_condition.TempMaxmax,
+          TempMinmin: tomorrow_condition.TempMinmin,
+          WeatherImgurl: '' // Conditions.WeatherImgUrl is a map, not an icon
+        },
+        ...overview_forecast
+      ].slice(0, this.forecast_days);
+    }
 
-      localities_today = [
-        ...localities_today,
-        { ...this.districts_details[6].BezirksForecast[0], CityName: 'dolomiten', Id: 7, Maxtemp: MaxTemp }
-      ];
+    /** The Dolomites are not a town in Stationdata, they come from v1/Weather/District (7) */
+    const dolomites = this.districts_details && this.districts_details[6];
+    if (dolomites && dolomites.BezirksForecast) {
+      const dolomites_today = entry_for_day(dolomites.BezirksForecast, today) || dolomites.BezirksForecast[0];
+      if (dolomites_today) {
+        localities_today = [
+          ...localities_today,
+          { ...dolomites_today, CityName: 'dolomiten', Id: 7, Maxtemp: dolomites_today.MaxTemp }
+        ];
+      }
     }
 
     return html`
@@ -224,12 +257,13 @@ class Meteo extends LitElement {
         </div>
         <div class="forecast">
           ${Forecast && this.selected_district_id === 0
-            ? Forecast.slice(0, this.forecast_days).map(({ date, Weathercode, WeatherImgurl, TempMinmin, TempMaxmax }) => {
-                let weather_icon = WeatherImgurl;
+            ? overview_forecast.map(({ date, WeatherImgurl, TempMinmin, TempMaxmax }) => {
                 return html`
                   <div class="forecast__item">
                     <p class="forecast__item__day">${moment(date).format('dddd')}</p>
-                    <img src="${weather_icon}" class="forecast__item__icon" />
+                    ${WeatherImgurl
+                      ? html`<img src="${WeatherImgurl}" class="forecast__item__icon" />`
+                      : html`<div class="forecast__item__icon" style="aspect-ratio: 1;"></div>`}
                     <p class="forecast__item__temp"><span>${TempMaxmax}</span> / ${TempMinmin}°C</p>
                   </div>
                 `;
@@ -245,7 +279,8 @@ class Meteo extends LitElement {
               })}
           ${current_forecast.length && this.selected_district_id !== 0
             ? current_forecast.map(({ BezirksForecast }) => {
-                let slice_of_bezirksforecast = BezirksForecast.slice(1, this.forecast_days + 1);
+                /** Forecast: the days after today from v1/Weather/District */
+                let slice_of_bezirksforecast = entries_after_day(BezirksForecast, today, this.forecast_days);
                 return slice_of_bezirksforecast.map(({ date, WeatherCode, WeatherImgUrl, MinTemp, MaxTemp }) => {
                   return html`
                     <div class="forecast__item">

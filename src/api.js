@@ -6,40 +6,48 @@ const BASE_PATH_WEATHER = 'https://tourism.api.opendatahub.com/v1/Weather';
 const ORIGIN = 'origin=webcomp-weather';
 const SOURCE = 'source=siag';
 
-export async function basic_weather_request() {
-  let language =
-    this.language_translation === 'en' || this.language_translation === 'it' || this.language_translation === 'de'
-      ? this.language_translation
-      : 'en';
-  let request = await fetch(this.base_url + `?language=${language}&` + ORIGIN + `&` + SOURCE, {
-    method: 'GET',
-    headers: new Headers({
-      Accept: 'application/json'
-    })
-  });
-
-  const response = await request.json();
-  this.weather_data = response;
-  return response;
+function request_language(language) {
+  return language === 'en' || language === 'it' || language === 'de' ? language : 'en';
 }
 
-export async function districts_details_api_call() {
-  this.is_loading = true;
-  let language =
-    this.language_translation === 'en' || this.language_translation === 'it' || this.language_translation === 'de'
-      ? this.language_translation
-      : 'en';
-  let tmp_districs_details = [];
-  for (let i = 1; i < 8; i++) {
-    let request = await fetch(`${BASE_PATH_WEATHER}/District?language=${language}&locfilter=${i}&` + ORIGIN + `&` + SOURCE, {
+async function get_json(url) {
+  try {
+    const request = await fetch(url, {
       method: 'GET',
       headers: new Headers({
         Accept: 'application/json'
       })
     });
-    const response = await request.json();
-    tmp_districs_details = [...tmp_districs_details, response];
+    if (!request.ok) {
+      console.error(`meteo-widget: ${url} returned ${request.status}`);
+      return undefined;
+    }
+    return await request.json();
+  } catch (e) {
+    console.error(`meteo-widget: ${url} failed`, e);
+    return undefined;
   }
-  this.districts_details = [...tmp_districs_details];
-  return [...tmp_districs_details];
+}
+
+export async function basic_weather_request() {
+  const language = request_language(this.language_translation);
+  const response = await get_json(this.base_url + `?language=${language}&` + ORIGIN + `&` + SOURCE);
+  this.weather_data = response || {};
+  return this.weather_data;
+}
+
+/**
+ * One request for all 7 districts (before: one request per district, which got 429 Too Many Requests
+ * as soon as a few widgets were on the same page).
+ * Always returns the 7 districts in Id order, the carousel slides and the map depend on it.
+ */
+export async function districts_details_api_call() {
+  this.is_loading = true;
+  const language = request_language(this.language_translation);
+  const response = await get_json(`${BASE_PATH_WEATHER}/District?language=${language}&` + ORIGIN + `&` + SOURCE);
+  const districts = Array.isArray(response) ? response : [];
+  this.districts_details = [1, 2, 3, 4, 5, 6, 7].map(
+    (id) => districts.find((d) => d && d.Id === id) || { Id: id, BezirksForecast: [] }
+  );
+  return this.districts_details;
 }

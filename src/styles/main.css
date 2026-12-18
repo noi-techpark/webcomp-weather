@@ -66,8 +66,13 @@
     margin: 0 auto;
   }
 
-  #txt_DT_dolo_regionen_ .weather-map-town {
+  /* labels on top of the districts must not steal hover/click from them */
+  #txt_DT_dolo_regionen_ {
     pointer-events: none;
+  }
+
+  #inactive [data-district_id] {
+    cursor: pointer;
   }
 }
 

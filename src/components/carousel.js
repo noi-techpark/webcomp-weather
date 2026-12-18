@@ -5,10 +5,16 @@
 import { html } from '@polymer/lit-element';
 import moment from 'moment';
 import { p } from '../translations';
-import { render__placehoder, district_city_assoc, debounce } from '../utils';
+import { day_of, district_city_assoc, entry_for_day, render__placehoder, today_in_south_tyrol } from '../utils';
 import Glide from '@glidejs/glide';
 
-function render__carousel__card(header_img_src, location, today, today_string, language) {
+function render__carousel__card(header_img_src, location, today, language) {
+  const date_format = language === 'de' ? 'dddd DD.MM.YYYY' : 'dddd DD/MM/YYYY';
+  // only say "today" if the entry really is for today
+  const is_today = today && day_of(today) === today_in_south_tyrol();
+  const date_string = today
+    ? `${is_today ? `${p.today[language] || p.today.en}, ` : ''}${moment(today.date).format(date_format)}`
+    : '';
   return html`
     <li class="glide__slide">
       <div class="carousel__card">
@@ -48,13 +54,7 @@ function render__carousel__card(header_img_src, location, today, today_string, l
             </div>
           </div>
           <div class="carousel__card__body__date">
-            <p>
-              ${today_string},
-              ${today
-                ? moment(today.date).format(language === 'de' ? 'dddd DD.MM.YYYY' : 'dddd DD/MM/YYYY')
-                : // .toLocaleLowerCase()
-                  ''}
-            </p>
+            <p>${date_string}</p>
           </div>
         </div>
       </div>
@@ -68,8 +68,18 @@ export function render__carousel(localities_today) {
   }
 
   moment.locale(this.language_translation);
-  let today_string = p.today[this.language_translation];
-  let bolzano_for_suedtirol = this.districts_details[0];
+  const today = today_in_south_tyrol();
+
+  /** Südtirol card: today's regional values from v1/Weather (Conditions) */
+  const { Conditions } = this.weather_data;
+  const south_tyrol_condition = entry_for_day(Conditions, today) || (Conditions || [])[0];
+  const south_tyrol_today = south_tyrol_condition
+    ? {
+        date: south_tyrol_condition.date,
+        MaxTemp: south_tyrol_condition.TempMaxmax,
+        MinTemp: south_tyrol_condition.TempMinmin
+      }
+    : undefined;
 
   let placeholder_image =
     'https://img-aws.ehowcdn.com/877x500p/s3-us-west-1.amazonaws.com/contentlab.studiod/getty/f24b4a7bf9f24d1ba5f899339e6949f3';
@@ -79,28 +89,20 @@ export function render__carousel(localities_today) {
       <div id="main_slider" class="glide">
         <div class="glide__track" data-glide-el="track">
           <ul class="glide__slides">
-            ${bolzano_for_suedtirol
-              ? render__carousel__card(
-                  placeholder_image,
-                  'Südtirol',
-                  bolzano_for_suedtirol.BezirksForecast[0],
-                  today_string,
-                  this.language_translation
-                )
-              : null}
+            ${render__carousel__card(placeholder_image, 'Südtirol', south_tyrol_today, this.language_translation)}
             ${this.districts_details.map(o => {
-              const { BezirksForecast } = o;
-
-              const city = localities_today.filter(c => c.Id === district_city_assoc[o.Id]);
-              let city_name = '';
-              if (city.length) {
-                city_name = city[0].CityName.split('/')[0];
-              } else {
+              /** District cards: today's values of the district's town (Dolomites: district 7) */
+              const is_dolomites = o.Id === 7;
+              const city = localities_today.find(c => c.Id === (is_dolomites ? 7 : district_city_assoc[o.Id]));
+              let city_name = o.DistrictName || '';
+              if (is_dolomites) {
                 city_name = p.dolomiti[this.language_translation];
+              } else if (city) {
+                city_name = city.CityName.split('/')[0];
               }
 
               return html`
-                ${render__carousel__card(placeholder_image, city_name, BezirksForecast[0], today_string)}
+                ${render__carousel__card(placeholder_image, city_name, city, this.language_translation)}
               `;
             })}
           </ul>
